@@ -14,12 +14,16 @@ with or endorsed by either project: the bugs in this version are ours.
 Get `StutterFree-<version>-x86_64.AppImage` from the [releases](https://github.com/mmunozaguilar/stutterfree/releases):
 
 ```bash
-chmod +x StutterFree-0.4.0-x86_64.AppImage
-./StutterFree-0.4.0-x86_64.AppImage                     # the app
-./StutterFree-0.4.0-x86_64.AppImage --install-desktop   # add it to your application menu
-./StutterFree-0.4.0-x86_64.AppImage list                # the CLI: status, list, diagnose, settings, plan,
-./StutterFree-0.4.0-x86_64.AppImage record "<game>" on  #   record, compile, compile-all, clear, clear-all
+chmod +x StutterFree-0.5.0-x86_64.AppImage
+./StutterFree-0.5.0-x86_64.AppImage                     # the app
+./StutterFree-0.5.0-x86_64.AppImage --install-desktop   # add it to your application menu
+./StutterFree-0.5.0-x86_64.AppImage list                # the CLI: status, list, diagnose, settings, plan,
+./StutterFree-0.5.0-x86_64.AppImage record "<game>" on  #   record, compile, compile-all, clear, clear-all
 ```
+
+From 0.5.0 on, the app looks for a newer release on GitHub when it opens and offers an **Update** button: it downloads the
+new AppImage, checks its signature and puts it in the place of yours, with the same file name so your menu entry keeps
+working. Older versions have to be replaced by hand once. It uses `curl`.
 
 The AppImage needs no WebKit or any extra library: the interface is native (egui) and loads the system's Wayland, X11
 and OpenGL at startup. It draws at the monitor's real refresh rate (144/180 Hz included). It ships a single executable
@@ -102,10 +106,12 @@ cargo test                 # core tests
 cargo run --release -p stutterfree         # the app
 cargo run --release -p stutterfree -- list # the command line
 ./build-appimage.sh        # dist/StutterFree-<version>-x86_64.AppImage
+./publish.sh --dry-run     # the same, plus the signed version.signed the Update button reads (needs the signing key)
 ```
 
 Debugging variables: `STUTTERFREE_SCROLL_BENCH=1` (measures scrolling fps and quits),
 `STUTTERFREE_OPEN_DIALOG=settings|diagnose`, `STUTTERFREE_MAXIMIZED=1`, `STUTTERFREE_DATA_DIR=<folder>`,
+`STUTTERFREE_UPDATE_URL=<url>` (looks for updates there instead of GitHub; they must be signed all the same),
 `STUTTERFREE_WARM_LOG=<file>` (keeps vkd3d-proton's errors from the warmer: why a pipeline failed).
 
 ## License

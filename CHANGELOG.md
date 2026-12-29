@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- **Update from the app:** when it opens, StutterFree looks for a newer release and offers an Update button. It downloads
+  the AppImage, checks its signature (Ed25519) and SHA-256, puts it in the place of the one in use and restarts. If
+  anything fails, the version you have stays as it was. 0.4.0 and older have to be replaced by hand once.
+- **Live recording status:** while a game being recorded runs, its card counts the recorded pipelines and says whether to
+  keep playing or that it's time to close it and compile.
+- The driver box no longer covers the version in the header.
+- The card warns when a running game never loaded the recorder (Cyberpunk 2077, for example): it can't be recorded.
+
 ## 0.4.0
 
 Compiling without a recording: StutterFree reads the shaders from the game's files and plans the pipelines itself.

@@ -15,6 +15,7 @@ use stutterfree_core::models::{CacheState, CompilationProgress, DiscoveryReport,
 use stutterfree_core::monitor::GameExitMonitor;
 use stutterfree_core::proton::{self, CancelToken};
 use stutterfree_core::settings::{self, AppSettings};
+use stutterfree_core::update::{self, Update};
 use stutterfree_core::util::format_bytes;
 use stutterfree_core::{paths, recorder};
 use std::collections::HashMap;
@@ -42,6 +43,7 @@ struct Shared {
     /// armed games that are running: when they were first seen running, (time, pipelines recorded) samples, and whether
     /// the recorder is loaded in the game
     live: HashMap<String, (Instant, Vec<(Instant, i32)>, bool)>,
+    update: Update,
 }
 
 /// What the card shows of a recording in progress (the samples cover the last ~70 s).
@@ -157,6 +159,23 @@ impl Core {
         });
     }
 
+    /// Downloads the offered release and puts it in the place of the AppImage in use.
+    fn install_update(self: &Arc<Self>) {
+        let (Some(appimage), Update::Available { release, .. }) = (update::appimage(), self.read(|s| s.update.clone())) else { return };
+        self.with(|s| s.update = Update::Downloading { release: release.clone(), done: 0 });
+        self.spawn(move |c| {
+            let result = update::install(&release, &appimage, |done| {
+                c.with(|s| s.update = Update::Downloading { release: release.clone(), done });
+            });
+            c.with(|s| {
+                s.update = match result {
+                    Ok(()) => Update::Installed { version: release.version },
+                    Err(e) => Update::Available { release, error: Some(format!("{e:#}")) },
+                }
+            });
+        });
+    }
+
     fn spawn(self: &Arc<Self>, f: impl FnOnce(&Arc<Self>) + Send + 'static) {
         let me = self.clone();
         std::thread::spawn(move || f(&me));
@@ -225,6 +244,15 @@ impl StutterFreeApp {
         }
         if !have_cache || core.read(|s| s.settings.scan_on_startup) {
             core.spawn(|c| c.scan(true));
+        }
+
+        // a newer release? Without a connection there's nothing to say
+        if update::appimage().is_some() {
+            core.spawn(|c| {
+                if let Ok(Some(release)) = update::check() {
+                    c.with(|s| s.update = Update::Available { release, error: None });
+                }
+            });
         }
 
         // game exit monitor: import recordings, optional compile after a game closes
@@ -380,6 +408,50 @@ impl StutterFreeApp {
                     // the desktop's browser; nothing to do if it has none
                     if let Ok(mut c) = std::process::Command::new("xdg-open").arg(KOFI_URL).spawn() {
                         std::thread::spawn(move || c.wait()); // reaped, not left defunct until the app quits
+                    }
+                }
+            });
+        });
+    }
+
+    fn update_bar(&mut self, ui: &mut egui::Ui, state: &Update) {
+        if matches!(state, Update::None) {
+            return;
+        }
+        ui.add_space(12.0);
+        egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, ACCENT)).corner_radius(10).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                match state {
+                    Update::None => {}
+                    Update::Available { release, error } => {
+                        if button(ui, if error.is_some() { "Try again" } else { "Update" }, Kind::Primary).clicked() {
+                            self.core.install_update();
+                        }
+                        ui.label(bold(&format!("StutterFree {} is available", release.version), 14.0).color(TEXT));
+                        ui.label(RichText::new(format!("You have {} · {}", paths::display_version(), format_bytes(release.size as i64))).color(MUTED));
+                        if let Some(e) = error {
+                            ui.label(RichText::new(format!("Couldn't update: {e}")).color(RED));
+                        }
+                    }
+                    Update::Downloading { release, done } => {
+                        ui.label(RichText::new(format!("Downloading StutterFree {}...", release.version)).color(TEXT));
+                        ui.add(egui::ProgressBar::new(*done as f32 / release.size.max(1) as f32).show_percentage().desired_width(260.0));
+                    }
+                    Update::Installed { version } => {
+                        let compiling = self.core.compiling();
+                        ui.add_enabled_ui(!compiling, |ui| {
+                            if button(ui, "Restart", Kind::Primary).clicked() {
+                                match update::appimage().map(|a| std::process::Command::new(a).spawn()) {
+                                    Some(Ok(_)) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                                    _ => self.core.with(|s| s.errors.push("Couldn't restart StutterFree: close it and open it again.".into())),
+                                }
+                            }
+                        });
+                        ui.label(bold(&format!("StutterFree {version} is installed"), 14.0).color(TEXT));
+                        let note = if compiling { "Restart when the compilation ends to use it." } else { "Restart to use it." };
+                        ui.label(RichText::new(note).color(MUTED));
                     }
                 }
             });
@@ -748,7 +820,10 @@ impl eframe::App for StutterFreeApp {
         let bench_offset = self.run_bench(ui);
         egui::Panel::top("header")
             .frame(egui::Frame::new().fill(HEADER).inner_margin(Margin { left: 24, right: 24, top: 18, bottom: 16 }).stroke(Stroke::new(1.0, BORDER)))
-            .show(ui, |ui| self.header(ui, &shared));
+            .show(ui, |ui| {
+                self.header(ui, &shared);
+                self.update_bar(ui, &shared.update);
+            });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ui, |ui| {
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             if let Some(off) = bench_offset {
@@ -821,7 +896,8 @@ fn driver_pill(ui: &mut egui::Ui, d: Option<&DriverInfo>) {
         None => job.append("Scanning GPU & Driver...", 0.0, reg(MUTED)),
     }
     egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, BORDER)).corner_radius(20).inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
-        ui.label(job);
+        // two lines rather than covering the app's name and version
+        ui.add(egui::Label::new(job).wrap());
     });
 }
 

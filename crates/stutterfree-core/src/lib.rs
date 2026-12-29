@@ -21,6 +21,7 @@ pub mod recorder;
 pub mod recordings;
 pub mod settings;
 pub mod sources;
+pub mod update;
 pub mod util;
 
 pub use models::*;
